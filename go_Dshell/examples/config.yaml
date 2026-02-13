@@ -1,0 +1,186 @@
+# Dshell Go Configuration Example
+
+# Input configuration
+input:
+  # PCAP files to analyze
+  files:
+    - "sample.pcap"
+    - "traffic/*.pcap"
+  
+  # Network interface for live capture
+  interface: ""
+  
+  # BPF filter for packet capture
+  filter: ""
+  
+  # Maximum number of packets to process (0 = unlimited)
+  max_packets: 0
+
+# Output configuration
+output:
+  # Output format: text, json, csv, html, alert
+  format: "json"
+  
+  # Output file (empty = stdout)
+  file: ""
+  
+  # Pretty print JSON output
+  pretty: true
+  
+  # Include packet data in output
+  include_data: false
+
+# Processing configuration
+processing:
+  # Number of worker goroutines
+  workers: 4
+  
+  # Worker queue size
+  queue_size: 1000
+  
+  # Worker timeout
+  timeout: "30s"
+  
+  # Packet buffer size
+  buffer_size: 65536
+  
+  # Enable verbose logging
+  verbose: false
+  
+  # Enable debug mode
+  debug: false
+
+# Performance configuration
+performance:
+  # Maximum memory usage in MB
+  max_memory_mb: 1024
+  
+  # Garbage collection percentage
+  gc_percent: 100
+  
+  # Maximum number of connections to track
+  max_connections: 10000
+  
+  # Connection TTL
+  connection_ttl: "5m"
+  
+  # Cleanup interval
+  cleanup_interval: "30s"
+  
+  # Batch processing size
+  batch_size: 100
+  
+  # Batch timeout
+  batch_timeout: "100ms"
+
+# Plugin configuration
+plugins:
+  # HTTP plugin configuration
+  http:
+    enabled: true
+    config:
+      track_requests: true
+      track_responses: true
+      extract_headers: true
+      extract_body: false
+      max_body_size: 1024
+      track_cookies: true
+      decode_gzip: true
+  
+  # DNS plugin configuration
+  dns:
+    enabled: true
+    config:
+      track_queries: true
+      track_responses: true
+      resolve_names: false
+      suspicious_domains:
+        - "malware.com"
+        - "phishing.net"
+      unusual_query_types:
+        - "TXT"
+        - "NULL"
+  
+  # Custom plugin configuration
+  custom:
+    enabled: false
+    config:
+      parameter1: "value1"
+      parameter2: 42
+
+# Network configuration
+network:
+  # Enable IPv6 support
+  ipv6: true
+  
+  # Enable VLAN support
+  vlan: true
+  
+  # Enable MPLS support
+  mpls: false
+  
+  # Maximum packet size
+  max_packet_size: 65535
+  
+  # Promiscuous mode for live capture
+  promiscuous: true
+  
+  # Capture timeout
+  capture_timeout: "1s"
+
+# Logging configuration
+logging:
+  # Log level: debug, info, warn, error
+  level: "info"
+  
+  # Log format: text, json
+  format: "text"
+  
+  # Log file (empty = stderr)
+  file: ""
+  
+  # Enable log rotation
+  rotate: true
+  
+  # Maximum log file size in MB
+  max_size: 100
+  
+  # Maximum number of log files to keep
+  max_files: 5
+
+# Security configuration
+security:
+  # Enable TLS analysis
+  tls: true
+  
+  # TLS certificate validation
+  verify_certs: false
+  
+  # Enable SSH analysis
+  ssh: true
+  
+  # Enable encrypted traffic detection
+  detect_encrypted: true
+
+# Advanced configuration
+advanced:
+  # Enable packet reassembly
+  reassembly: true
+  
+  # Reassembly timeout
+  reassembly_timeout: "30s"
+  
+  # Maximum reassembly memory per connection
+  max_reassembly_memory: "10MB"
+  
+  # Enable flow tracking
+  flow_tracking: true
+  
+  # Flow timeout
+  flow_timeout: "5m"
+  
+  # Enable geolocation
+  geolocation: false
+  
+  # GeoIP database path
+  geoip_db: "/usr/share/GeoIP/GeoLite2-City.mmdb"
