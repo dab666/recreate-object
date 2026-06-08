@@ -7,18 +7,14 @@ import (
     "context"
     "flag"
     "fmt"
-    "log"
     "os"
 	"os/signal"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
-    "github.com/dshell/go_dshell/pkg/core"
     "github.com/dshell/go_dshell/pkg/decode"
-    "github.com/dshell/go_dshell/pkg/output"
     "github.com/dshell/go_dshell/pkg/plugins"
     
     // Import plugins to register them
@@ -169,7 +165,7 @@ func main() {
 	}
 
 	// Set up signal handling
-	ctx, cancel := context.WithCancel(context.Background())
+	_, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	sigChan := make(chan os.Signal, 1)
@@ -239,8 +235,9 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Wait for context cancellation
-	<-ctx.Done()
+	// Finite inputs should exit when processing is complete. Signal handling still
+	// cancels the decoder during long-running live captures.
+	cancel()
 
 	// Print statistics
 	if !*quiet {

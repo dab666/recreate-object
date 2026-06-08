@@ -277,6 +277,18 @@ func init() {
 - Apply filters early to reduce processing overhead
 - Use specific filters for targeted analysis
 
+## Verification Materials
+
+Chinese verification materials for the rewrite request are available in
+[`docs/verification-materials.md`](docs/verification-materials.md).
+
+To reproduce tests, benchmarks, and source line statistics on Windows
+PowerShell:
+
+```powershell
+.\scripts\verify.ps1
+```
+
 ## Troubleshooting
 
 ### Common Issues

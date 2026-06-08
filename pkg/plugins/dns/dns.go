@@ -23,6 +23,29 @@ type DNSPlugin struct {
 	maxDomainLength   int
 }
 
+// Configure validates and applies DNS plugin configuration.
+func (dp *DNSPlugin) Configure(config map[string]interface{}) error {
+	for key, value := range config {
+		switch key {
+		case "track_queries", "track_responses":
+			if _, ok := value.(bool); !ok {
+				return fmt.Errorf("%s must be bool", key)
+			}
+		case "suspicious_domains", "domain_whitelist":
+			if _, ok := value.([]string); !ok {
+				return fmt.Errorf("%s must be []string", key)
+			}
+		case "max_domain_length":
+			length, ok := value.(int)
+			if !ok || length <= 0 || length > 253 {
+				return fmt.Errorf("%s must be an integer between 1 and 253", key)
+			}
+		}
+	}
+	dp.SetConfig(config)
+	return dp.Initialize()
+}
+
 // DNSHeader represents a DNS header
 type DNSHeader struct {
 	ID      uint16
@@ -312,11 +335,16 @@ func (dp *DNSPlugin) parseDomainName(data []byte, offset int) (string, int, erro
 	var name strings.Builder
 	originalOffset := offset
 	jumped := false
+	visited := make(map[int]bool)
 
 	for {
 		if offset >= len(data) {
 			return "", originalOffset, fmt.Errorf("domain name parsing exceeded data length")
 		}
+		if visited[offset] {
+			return "", originalOffset, fmt.Errorf("compression pointer loop")
+		}
+		visited[offset] = true
 
 		length := int(data[offset])
 
@@ -541,6 +569,25 @@ func (dp *DNSPlugin) getResponseCodeName(rcode uint16) string {
 		return name
 	}
 	return fmt.Sprintf("RCODE%d", rcode)
+}
+
+// String returns a compact human-readable DNS message summary.
+func (m *DNSMessage) String() string {
+	if m == nil {
+		return ""
+	}
+	var parts []string
+	parts = append(parts, fmt.Sprintf("DNS id=%04x", m.Header.ID))
+	formatter := NewDNSPlugin()
+	for _, question := range m.Questions {
+		parts = append(parts, fmt.Sprintf("q=%s type=%s", question.Name, formatter.getQueryTypeName(question.Type)))
+	}
+	for _, answer := range m.Answers {
+		if formatted := formatter.formatAnswer(answer); formatted != "" {
+			parts = append(parts, fmt.Sprintf("a=%s", formatted))
+		}
+	}
+	return strings.Join(parts, " ")
 }
 
 // Factory function for plugin registration

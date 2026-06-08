@@ -280,6 +280,16 @@ type ConnectionManager struct {
 	activeConnections int64
 }
 
+type ConnectionManagerStats struct {
+	TotalConnections  int64
+	ActiveConnections int64
+}
+
+// ConnectionIDForPacket returns the normalized connection ID for a packet.
+func ConnectionIDForPacket(packet *Packet) string {
+	return generateConnectionID(packet)
+}
+
 // NewConnectionManager creates a new connection manager
 func NewConnectionManager(maxConnections int, timeout time.Duration) *ConnectionManager {
 	return &ConnectionManager{
@@ -340,6 +350,20 @@ func (cm *ConnectionManager) GetConnection(id string) (*Connection, bool) {
 	return conn, exists
 }
 
+// AddConnection registers an externally created connection.
+func (cm *ConnectionManager) AddConnection(conn *Connection) {
+	if conn == nil {
+		return
+	}
+	cm.mutex.Lock()
+	defer cm.mutex.Unlock()
+	if _, exists := cm.connections[conn.ID]; !exists {
+		cm.totalConnections++
+		cm.activeConnections++
+	}
+	cm.connections[conn.ID] = conn
+}
+
 // GetAllConnections returns all active connections
 func (cm *ConnectionManager) GetAllConnections() []*Connection {
 	cm.mutex.RLock()
@@ -359,4 +383,21 @@ func (cm *ConnectionManager) Stats() (total, active int64) {
 	defer cm.mutex.RUnlock()
 	
 	return cm.totalConnections, cm.activeConnections
+}
+
+// GetStats returns typed connection manager statistics.
+func (cm *ConnectionManager) GetStats() ConnectionManagerStats {
+	total, active := cm.Stats()
+	return ConnectionManagerStats{
+		TotalConnections:  total,
+		ActiveConnections: active,
+	}
+}
+
+// Close releases tracked connections.
+func (cm *ConnectionManager) Close() {
+	cm.mutex.Lock()
+	defer cm.mutex.Unlock()
+	cm.connections = make(map[string]*Connection)
+	cm.activeConnections = 0
 }

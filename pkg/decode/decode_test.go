@@ -1,7 +1,6 @@
 package decode
 
 import (
-	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,6 +8,7 @@ import (
 
 	"github.com/dshell/go_dshell/pkg/core"
 	"github.com/dshell/go_dshell/pkg/plugins"
+	"github.com/google/gopacket"
 )
 
 func TestNewDecoder(t *testing.T) {
@@ -147,7 +147,7 @@ func TestListInterfaces(t *testing.T) {
 
 	// Check that each interface has required fields
 	for _, iface := range interfaces {
-		if iface.Name == "" {
+		if iface == "" {
 			t.Error("Expected interface name to be non-empty")
 		}
 	}
@@ -179,7 +179,7 @@ func TestExtractNetworkInfo(t *testing.T) {
 	}
 
 	packetData := append(ethernetHeader, append(ipHeader, tcpHeader...)...)
-	packet := core.NewPacket(packetData, time.Now())
+	packet := mustNewPacket(t, packetData)
 
 	srcIP, srcPort, dstIP, dstPort, protocol := extractNetworkInfo(packet)
 
@@ -230,7 +230,7 @@ func TestDecoderProcessPacket(t *testing.T) {
 
 	// Create a test packet
 	packetData := []byte("test packet data")
-	packet := core.NewPacket(packetData, time.Now())
+	packet := mustNewPacket(t, packetData)
 
 	// Process the packet
 	decoder.processPacket(packet)
@@ -251,11 +251,24 @@ func TestDecoderProcessPacket(t *testing.T) {
 type TestPacketPlugin struct {
 	*plugins.BasePacketPlugin
 	processedCount int
+	lastPacket      *core.Packet
 }
 
 func (p *TestPacketPlugin) ProcessPacket(packet *core.Packet) error {
 	p.processedCount++
+	p.lastPacket = packet
 	return nil
+}
+
+func (p *TestPacketPlugin) ConsumePacket(packet *core.Packet) error {
+	return p.ProcessPacket(packet)
+}
+
+func (p *TestPacketPlugin) ProducePackets() []*core.Packet {
+	if p.lastPacket == nil {
+		return nil
+	}
+	return []*core.Packet{p.lastPacket}
 }
 
 func TestDecoderUpdateStats(t *testing.T) {
@@ -272,7 +285,7 @@ func TestDecoderUpdateStats(t *testing.T) {
 
 	// Create a test packet
 	packetData := []byte("test packet data")
-	packet := core.NewPacket(packetData, time.Now())
+	packet := mustNewPacket(t, packetData)
 
 	// Update stats
 	decoder.updateStats(packet)
@@ -300,8 +313,6 @@ func TestDecoderPrintStats(t *testing.T) {
 	}
 	defer decoder.Close()
 
-	// Capture output
-	var buf bytes.Buffer
 	decoder.config.Verbose = true
 
 	// Update some stats
@@ -334,11 +345,25 @@ func BenchmarkDecoderProcessPacket(b *testing.B) {
 
 	// Create test packet
 	packetData := make([]byte, 1500) // MTU size
-	packet := core.NewPacket(packetData, time.Now())
+	packet := mustNewPacket(b, packetData)
 
 	b.ResetTimer()
 
 	for i := 0; i < b.N; i++ {
 		decoder.processPacket(packet)
 	}
+}
+
+func mustNewPacket(tb testing.TB, data []byte) *core.Packet {
+	tb.Helper()
+	ci := gopacket.CaptureInfo{
+		Timestamp:     time.Now(),
+		CaptureLength: len(data),
+		Length:        len(data),
+	}
+	packet, err := core.NewPacket(data, ci, 1, "test.pcap")
+	if err != nil {
+		tb.Fatalf("failed to create packet: %v", err)
+	}
+	return packet
 }

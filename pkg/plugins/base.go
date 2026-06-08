@@ -24,6 +24,22 @@ type BasePlugin struct {
     mutex         sync.RWMutex
 }
 
+func (bp *BasePlugin) setName(name string) {
+    bp.name = name
+}
+
+func (bp *BasePlugin) setDescription(description string) {
+    bp.description = description
+}
+
+func (bp *BasePlugin) setAuthor(author string) {
+    bp.author = author
+}
+
+func (bp *BasePlugin) setVersion(version string) {
+    bp.version = version
+}
+
 // PluginStats tracks plugin-specific statistics
 type PluginStats struct {
 	PacketsProcessed uint64
@@ -45,6 +61,46 @@ func NewBasePlugin(name, description, author, version string) *BasePlugin {
 			StartTime: time.Now(),
 		},
 	}
+}
+
+// SetName updates the plugin name.
+func (bp *BasePlugin) SetName(name string) {
+    if bp == nil {
+        return
+    }
+    bp.mutex.Lock()
+    defer bp.mutex.Unlock()
+    bp.setName(name)
+}
+
+// SetDescription updates the plugin description.
+func (bp *BasePlugin) SetDescription(description string) {
+    if bp == nil {
+        return
+    }
+    bp.mutex.Lock()
+    defer bp.mutex.Unlock()
+    bp.setDescription(description)
+}
+
+// SetAuthor updates the plugin author.
+func (bp *BasePlugin) SetAuthor(author string) {
+    if bp == nil {
+        return
+    }
+    bp.mutex.Lock()
+    defer bp.mutex.Unlock()
+    bp.setAuthor(author)
+}
+
+// SetVersion updates the plugin version.
+func (bp *BasePlugin) SetVersion(version string) {
+    if bp == nil {
+        return
+    }
+    bp.mutex.Lock()
+    defer bp.mutex.Unlock()
+    bp.setVersion(version)
 }
 
 // GetName returns the plugin name
@@ -98,6 +154,13 @@ func (bp *BasePlugin) SetConfig(config map[string]interface{}) {
     bp.mutex.Lock()
     defer bp.mutex.Unlock()
     bp.config = config
+}
+
+// Configure applies configuration. Specific plugins may override this method
+// when configuration needs validation or immediate side effects.
+func (bp *BasePlugin) Configure(config map[string]interface{}) error {
+    bp.SetConfig(config)
+    return bp.Initialize()
 }
 
 // GetConfig returns plugin configuration
@@ -213,6 +276,12 @@ type BasePacketPlugin struct {
     producedQueue []*core.Packet
 }
 
+func (bpp *BasePacketPlugin) ensureBase() {
+    if bpp.BasePlugin == nil {
+        bpp.BasePlugin = NewBasePlugin("", "", "", "")
+    }
+}
+
 // NewBasePacketPlugin creates a new base packet plugin
 func NewBasePacketPlugin(name, description, author, version string) *BasePacketPlugin {
     return &BasePacketPlugin{
@@ -221,8 +290,94 @@ func NewBasePacketPlugin(name, description, author, version string) *BasePacketP
     }
 }
 
+func (bpp *BasePacketPlugin) SetName(name string) {
+    bpp.ensureBase()
+    bpp.BasePlugin.SetName(name)
+}
+
+func (bpp *BasePacketPlugin) SetDescription(description string) {
+    bpp.ensureBase()
+    bpp.BasePlugin.SetDescription(description)
+}
+
+func (bpp *BasePacketPlugin) SetAuthor(author string) {
+    bpp.ensureBase()
+    bpp.BasePlugin.SetAuthor(author)
+}
+
+func (bpp *BasePacketPlugin) SetVersion(version string) {
+    bpp.ensureBase()
+    bpp.BasePlugin.SetVersion(version)
+}
+
+func (bpp *BasePacketPlugin) Name() string {
+    bpp.ensureBase()
+    return bpp.BasePlugin.Name()
+}
+
+func (bpp *BasePacketPlugin) Description() string {
+    bpp.ensureBase()
+    return bpp.BasePlugin.Description()
+}
+
+func (bpp *BasePacketPlugin) Author() string {
+    bpp.ensureBase()
+    return bpp.BasePlugin.Author()
+}
+
+func (bpp *BasePacketPlugin) BPF() string {
+    bpp.ensureBase()
+    return bpp.BasePlugin.BPF()
+}
+
+func (bpp *BasePacketPlugin) SetOutputHandler(handler output.OutputHandler) {
+    bpp.ensureBase()
+    bpp.BasePlugin.SetOutputHandler(handler)
+}
+
+func (bpp *BasePacketPlugin) GetOutputHandler() output.OutputHandler {
+    bpp.ensureBase()
+    return bpp.BasePlugin.GetOutputHandler()
+}
+
+func (bpp *BasePacketPlugin) SetConfig(config map[string]interface{}) {
+    bpp.ensureBase()
+    bpp.BasePlugin.SetConfig(config)
+}
+
+func (bpp *BasePacketPlugin) GetConfigValue(key string) (interface{}, bool) {
+    bpp.ensureBase()
+    return bpp.BasePlugin.GetConfigValue(key)
+}
+
+func (bpp *BasePacketPlugin) HandleOptions(options map[string]interface{}) error {
+    bpp.ensureBase()
+    return bpp.BasePlugin.HandleOptions(options)
+}
+
+func (bpp *BasePacketPlugin) PreModule() error {
+    bpp.ensureBase()
+    return bpp.BasePlugin.PreModule()
+}
+
+func (bpp *BasePacketPlugin) PostModule() error {
+    bpp.ensureBase()
+    return bpp.BasePlugin.PostModule()
+}
+
+func (bpp *BasePacketPlugin) PreFile(filename string) error {
+    bpp.ensureBase()
+    return bpp.BasePlugin.PreFile(filename)
+}
+
+func (bpp *BasePacketPlugin) PostFile() error {
+    bpp.ensureBase()
+    return bpp.BasePlugin.PostFile()
+}
+
 // ProcessPacket processes a packet (must be implemented by specific plugins)
 func (bpp *BasePacketPlugin) ProcessPacket(packet *core.Packet) error {
+    bpp.ensureBase()
     bpp.updateStats(func(stats *PluginStats) {
         stats.PacketsProcessed++
     })
@@ -234,6 +389,7 @@ func (bpp *BasePacketPlugin) Filter(packet *core.Packet) bool { return true }
 
 // ConsumePacket processes packet and enqueues it for next plugins (core.Plugin compatibility)
 func (bpp *BasePacketPlugin) ConsumePacket(packet *core.Packet) error {
+    bpp.ensureBase()
     if err := bpp.ProcessPacket(packet); err != nil {
         return err
     }
@@ -243,6 +399,7 @@ func (bpp *BasePacketPlugin) ConsumePacket(packet *core.Packet) error {
 
 // ProducePackets returns produced packets (core.Plugin compatibility)
 func (bpp *BasePacketPlugin) ProducePackets() []*core.Packet {
+    bpp.ensureBase()
     produced := bpp.producedQueue
     bpp.producedQueue = make([]*core.Packet, 0)
     return produced
@@ -253,6 +410,7 @@ func (bpp *BasePacketPlugin) Flush() error { return nil }
 
 // Purge clears queues (core.Plugin compatibility)
 func (bpp *BasePacketPlugin) Purge() error {
+    bpp.ensureBase()
     bpp.producedQueue = bpp.producedQueue[:0]
     return nil
 }
@@ -263,6 +421,15 @@ type BaseConnectionPlugin struct {
     connectionManager *core.ConnectionManager
 }
 
+func (bcp *BaseConnectionPlugin) ensureBase() {
+    if bcp.BasePlugin == nil {
+        bcp.BasePlugin = NewBasePlugin("", "", "", "")
+    }
+    if bcp.connectionManager == nil {
+        bcp.connectionManager = core.NewConnectionManager(10000, time.Minute)
+    }
+}
+
 // NewBaseConnectionPlugin creates a new base connection plugin
 func NewBaseConnectionPlugin(name, description, author, version string) *BaseConnectionPlugin {
     return &BaseConnectionPlugin{
@@ -271,20 +438,89 @@ func NewBaseConnectionPlugin(name, description, author, version string) *BaseCon
     }
 }
 
+func (bcp *BaseConnectionPlugin) SetName(name string) {
+    bcp.ensureBase()
+    bcp.BasePlugin.SetName(name)
+}
+
+func (bcp *BaseConnectionPlugin) SetDescription(description string) {
+    bcp.ensureBase()
+    bcp.BasePlugin.SetDescription(description)
+}
+
+func (bcp *BaseConnectionPlugin) SetAuthor(author string) {
+    bcp.ensureBase()
+    bcp.BasePlugin.SetAuthor(author)
+}
+
+func (bcp *BaseConnectionPlugin) SetOutputHandler(handler output.OutputHandler) {
+    bcp.ensureBase()
+    bcp.BasePlugin.SetOutputHandler(handler)
+}
+
+func (bcp *BaseConnectionPlugin) Name() string {
+    bcp.ensureBase()
+    return bcp.BasePlugin.Name()
+}
+
+func (bcp *BaseConnectionPlugin) Description() string {
+    bcp.ensureBase()
+    return bcp.BasePlugin.Description()
+}
+
+func (bcp *BaseConnectionPlugin) Author() string {
+    bcp.ensureBase()
+    return bcp.BasePlugin.Author()
+}
+
+func (bcp *BaseConnectionPlugin) BPF() string {
+    bcp.ensureBase()
+    return bcp.BasePlugin.BPF()
+}
+
+func (bcp *BaseConnectionPlugin) HandleOptions(options map[string]interface{}) error {
+    bcp.ensureBase()
+    return bcp.BasePlugin.HandleOptions(options)
+}
+
+func (bcp *BaseConnectionPlugin) PreModule() error {
+    bcp.ensureBase()
+    return bcp.BasePlugin.PreModule()
+}
+
+func (bcp *BaseConnectionPlugin) PostModule() error {
+    bcp.ensureBase()
+    return bcp.BasePlugin.PostModule()
+}
+
+func (bcp *BaseConnectionPlugin) PreFile(filename string) error {
+    bcp.ensureBase()
+    return bcp.BasePlugin.PreFile(filename)
+}
+
+func (bcp *BaseConnectionPlugin) PostFile() error {
+    bcp.ensureBase()
+    return bcp.BasePlugin.PostFile()
+}
+
 // ProcessPacket processes a packet and manages connections
 func (bcp *BaseConnectionPlugin) ProcessPacket(packet *core.Packet) error {
+    bcp.ensureBase()
     bcp.updateStats(func(stats *PluginStats) {
         stats.PacketsProcessed++
     })
 
 	// Get or create connection
+	connID := core.ConnectionIDForPacket(packet)
+	_, existed := bcp.connectionManager.GetConnection(connID)
 	conn := bcp.connectionManager.GetOrCreateConnection(packet)
 	if conn == nil {
 		return fmt.Errorf("failed to get or create connection")
 	}
 
-	// Add packet to connection
-	conn.AddPacket(packet)
+	if existed {
+		conn.AddPacket(packet)
+	}
 
     // Process connection if needed
     return bcp.ProcessConnection(conn)
@@ -295,6 +531,7 @@ func (bcp *BaseConnectionPlugin) Filter(packet *core.Packet) bool { return true 
 
 // ConsumePacket processes packet in connection context (core.Plugin compatibility)
 func (bcp *BaseConnectionPlugin) ConsumePacket(packet *core.Packet) error {
+    bcp.ensureBase()
     return bcp.ProcessPacket(packet)
 }
 
@@ -307,6 +544,7 @@ func (bcp *BaseConnectionPlugin) Purge() error { return nil }
 
 // ProcessConnection processes a connection (must be implemented by specific plugins)
 func (bcp *BaseConnectionPlugin) ProcessConnection(conn *core.Connection) error {
+    bcp.ensureBase()
 	bcp.updateStats(func(stats *PluginStats) {
 		stats.ConnectionsProcessed++
 	})

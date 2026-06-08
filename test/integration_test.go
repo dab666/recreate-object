@@ -13,6 +13,7 @@ import (
 	"github.com/dshell/go_dshell/pkg/output"
 	"github.com/dshell/go_dshell/pkg/plugins"
 	"github.com/dshell/go_dshell/pkg/plugins/http"
+	"github.com/google/gopacket"
 )
 
 // TestIntegrationBasicFlow tests the basic flow of packet processing
@@ -256,10 +257,8 @@ func TestIntegrationConnectionManagement(t *testing.T) {
 	// Create test connections
 	connections := make([]*core.Connection, 10)
 	for i := 0; i < 10; i++ {
-		srcIP := []byte{192, 168, 1, byte(i + 1)}
-		dstIP := []byte{10, 0, 0, 1}
-		
-		conn := core.NewConnection(srcIP, 8080+i, dstIP, 80, "TCP")
+		packet := mustIntegrationTCPPacket(t, byte(i+1), uint16(8080+i), 80, nil)
+		conn := core.NewConnection(packet)
 		connections[i] = conn
 		
 		manager.AddConnection(conn)
@@ -273,8 +272,8 @@ func TestIntegrationConnectionManagement(t *testing.T) {
 
 	// Test connection retrieval
 	testConn := connections[0]
-	retrievedConn := manager.GetConnection(testConn.ID)
-	if retrievedConn == nil {
+	retrievedConn, ok := manager.GetConnection(testConn.ID)
+	if !ok || retrievedConn == nil {
 		t.Error("Failed to retrieve connection")
 	}
 
@@ -343,4 +342,36 @@ func createTestPcapFile(filename string) error {
 	}
 
 	return os.WriteFile(filename, pcapHeader, 0644)
+}
+
+func mustIntegrationTCPPacket(tb testing.TB, srcLastOctet byte, srcPort, dstPort uint16, payload []byte) *core.Packet {
+	tb.Helper()
+	totalLen := 20 + 20 + len(payload)
+	frame := []byte{
+		0x00, 0x11, 0x22, 0x33, 0x44, 0x55,
+		0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb,
+		0x08, 0x00,
+		0x45, 0x00, byte(totalLen >> 8), byte(totalLen),
+		0x00, 0x01, 0x40, 0x00,
+		0x40, 0x06, 0x00, 0x00,
+		192, 168, 1, srcLastOctet,
+		10, 0, 0, 1,
+		byte(srcPort >> 8), byte(srcPort),
+		byte(dstPort >> 8), byte(dstPort),
+		0x00, 0x00, 0x00, 0x01,
+		0x00, 0x00, 0x00, 0x00,
+		0x50, 0x18, 0x20, 0x00,
+		0x00, 0x00, 0x00, 0x00,
+	}
+	frame = append(frame, payload...)
+	ci := gopacket.CaptureInfo{
+		Timestamp:     time.Now(),
+		CaptureLength: len(frame),
+		Length:        len(frame),
+	}
+	packet, err := core.NewPacket(frame, ci, 1, "integration.pcap")
+	if err != nil {
+		tb.Fatalf("NewPacket failed: %v", err)
+	}
+	return packet
 }

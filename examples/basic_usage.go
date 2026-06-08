@@ -228,15 +228,15 @@ func (p *CustomPacketPlugin) ProcessPacket(packet *core.Packet) error {
 	p.packetCount++
 
 	// Custom analysis logic
-	if packet.Protocol == "TCP" {
+	if packet.Protocol() == "TCP" {
 		output := map[string]interface{}{
 			"timestamp": packet.Timestamp,
-			"src_ip":    packet.SrcIP,
-			"dst_ip":    packet.DstIP,
-			"src_port":  packet.SrcPort,
-			"dst_port":  packet.DstPort,
-			"size":      packet.Size,
-			"protocol":  packet.Protocol,
+			"src_ip":    packet.SrcIP().String(),
+			"dst_ip":    packet.DstIP().String(),
+			"src_port":  packet.SrcPort(),
+			"dst_port":  packet.DstPort(),
+			"size":      packet.Length,
+			"protocol":  packet.Protocol(),
 			"custom":    "TCP packet detected",
 		}
 
@@ -251,6 +251,10 @@ func (p *CustomPacketPlugin) ProcessPacket(packet *core.Packet) error {
 // GetStats returns plugin statistics
 func (p *CustomPacketPlugin) GetStats() map[string]interface{} {
 	stats := p.BasePacketPlugin.GetStats()
-	stats["packets_processed"] = p.packetCount
-	return stats
+	return map[string]interface{}{
+		"packets_processed":     p.packetCount,
+		"base_packets":          stats.PacketsProcessed,
+		"base_connections":      stats.ConnectionsProcessed,
+		"base_alerts_generated": stats.AlertsGenerated,
+	}
 }

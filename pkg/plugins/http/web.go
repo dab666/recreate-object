@@ -6,7 +6,6 @@ import (
 	"bufio"
 	"bytes"
 	"fmt"
-	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -25,12 +24,16 @@ type WebPlugin struct {
 	maxBodySize    int
 	userAgentRegex *regexp.Regexp
 	methodFilter   map[string]bool
+	trackRequests  bool
+	trackResponses bool
+	transactions   map[string]*HTTPTransaction
 }
 
 // HTTPRequest represents an HTTP request
 type HTTPRequest struct {
 	Method     string
 	URL        string
+	URI        string
 	Version    string
 	Headers    map[string]string
 	Body       []byte
@@ -46,6 +49,7 @@ type HTTPResponse struct {
 	Version    string
 	StatusCode int
 	Status     string
+	StatusText string
 	Headers    map[string]string
 	Body       []byte
 	Timestamp  time.Time
@@ -57,6 +61,12 @@ type HTTPResponse struct {
 
 // HTTPTransaction represents a complete HTTP request/response pair
 type HTTPTransaction struct {
+	ID         string
+	Timestamp  time.Time
+	SrcIP      string
+	DstIP      string
+	SrcPort    int
+	DstPort    int
 	Request    *HTTPRequest
 	Response   *HTTPResponse
 	Duration   time.Duration
@@ -78,6 +88,9 @@ func NewWebPlugin() *WebPlugin {
 		extractBody:    false,
 		maxBodySize:    8192,
 		methodFilter:   make(map[string]bool),
+		trackRequests:  true,
+		trackResponses: true,
+		transactions:   make(map[string]*HTTPTransaction),
 	}
 
 	// Default to track all HTTP methods
@@ -89,10 +102,48 @@ func NewWebPlugin() *WebPlugin {
 	return plugin
 }
 
+// Configure validates and applies HTTP plugin configuration.
+func (wp *WebPlugin) Configure(config map[string]interface{}) error {
+	for key, value := range config {
+		switch key {
+		case "track_requests", "track_responses", "extract_headers", "extract_body":
+			if _, ok := value.(bool); !ok {
+				return fmt.Errorf("%s must be bool", key)
+			}
+		case "max_body_size":
+			size, ok := value.(int)
+			if !ok || size <= 0 {
+				return fmt.Errorf("%s must be a positive integer", key)
+			}
+		case "methods":
+			if _, ok := value.([]string); !ok {
+				return fmt.Errorf("%s must be []string", key)
+			}
+		case "user_agent_pattern":
+			if _, ok := value.(string); !ok {
+				return fmt.Errorf("%s must be string", key)
+			}
+		}
+	}
+	wp.SetConfig(config)
+	return wp.Initialize()
+}
+
 // Initialize sets up the plugin
 func (wp *WebPlugin) Initialize() error {
 	if err := wp.BaseConnectionPlugin.Initialize(); err != nil {
 		return err
+	}
+
+	if trackRequests, exists := wp.GetConfigValue("track_requests"); exists {
+		if track, ok := trackRequests.(bool); ok {
+			wp.trackRequests = track
+		}
+	}
+	if trackResponses, exists := wp.GetConfigValue("track_responses"); exists {
+		if track, ok := trackResponses.(bool); ok {
+			wp.trackResponses = track
+		}
 	}
 
 	// Compile user agent regex if needed
@@ -166,6 +217,12 @@ func (wp *WebPlugin) ProcessConnection(conn *core.Connection) error {
         }
     }
 
+	if clientBlob == nil && len(conn.ClientBlobs) > 0 {
+		clientBlob = conn.ClientBlobs[0]
+	}
+	if serverBlob == nil && len(conn.ServerBlobs) > 0 {
+		serverBlob = conn.ServerBlobs[0]
+	}
 	if clientBlob == nil || serverBlob == nil {
 		return nil
 	}
@@ -178,6 +235,13 @@ func (wp *WebPlugin) ProcessConnection(conn *core.Connection) error {
 
 	// Output each transaction
 	for _, transaction := range transactions {
+		if transaction.ID == "" {
+			transaction.ID = fmt.Sprintf("%s-%d", conn.ID, len(wp.transactions)+1)
+		}
+		if transaction.Timestamp.IsZero() {
+			transaction.Timestamp = time.Now()
+		}
+		wp.transactions[transaction.ID] = transaction
 		if err := wp.outputTransaction(transaction); err != nil {
 			wp.Log("error", fmt.Sprintf("Failed to output transaction: %v", err), nil)
 		}
@@ -202,15 +266,23 @@ func (wp *WebPlugin) parseHTTPTransactions(conn *core.Connection, clientBlob, se
 	var transactions []*HTTPTransaction
 
 	// Parse requests from client blob
-	requests, err := wp.parseHTTPRequests(clientBlob, conn)
-	if err != nil {
-		return nil, err
+	var requests []*HTTPRequest
+	if wp.trackRequests {
+		var err error
+		requests, err = wp.parseHTTPRequests(clientBlob, conn)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	// Parse responses from server blob
-	responses, err := wp.parseHTTPResponses(serverBlob, conn)
-	if err != nil {
-		return nil, err
+	var responses []*HTTPResponse
+	if wp.trackResponses {
+		var err error
+		responses, err = wp.parseHTTPResponses(serverBlob, conn)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	// Match requests with responses
@@ -221,6 +293,12 @@ func (wp *WebPlugin) parseHTTPTransactions(conn *core.Connection, clientBlob, se
 		}
 
         transaction := &HTTPTransaction{
+			ID:           fmt.Sprintf("%s-%d", conn.ID, i+1),
+			Timestamp:    request.Timestamp,
+			SrcIP:        request.SourceIP,
+			DstIP:        request.DestIP,
+			SrcPort:      request.SourcePort,
+			DstPort:      request.DestPort,
             Request:      request,
             Response:     response,
             ConnectionID: conn.ID,
@@ -262,8 +340,21 @@ func (wp *WebPlugin) parseHTTPRequests(blob *core.Blob, conn *core.Connection) (
 	return requests, nil
 }
 
+func (wp *WebPlugin) parseHTTPRequestBytes(data []byte) *HTTPRequest {
+	conn := &core.Connection{}
+	request, err := wp.parseHTTPRequestReader(bufio.NewReader(bytes.NewReader(data)), conn)
+	if err != nil {
+		return nil
+	}
+	return request
+}
+
 // parseHTTPRequest parses a single HTTP request
 func (wp *WebPlugin) parseHTTPRequest(reader *bufio.Reader, conn *core.Connection) (*HTTPRequest, error) {
+	return wp.parseHTTPRequestReader(reader, conn)
+}
+
+func (wp *WebPlugin) parseHTTPRequestReader(reader *bufio.Reader, conn *core.Connection) (*HTTPRequest, error) {
     // Read request line
     line, _, err := reader.ReadLine()
     if err != nil {
@@ -288,11 +379,12 @@ func (wp *WebPlugin) parseHTTPRequest(reader *bufio.Reader, conn *core.Connectio
     request := &HTTPRequest{
         Method:     method,
         URL:        uri,
+		URI:        uri,
         Version:    version,
         Headers:    make(map[string]string),
         Timestamp:  time.Now(),
-        SourceIP:   conn.ClientAddr.String(),
-        DestIP:     conn.ServerAddr.String(),
+        SourceIP:   ipString(conn.ClientAddr),
+        DestIP:     ipString(conn.ServerAddr),
         SourcePort: int(conn.ClientPort),
         DestPort:   int(conn.ServerPort),
     }
@@ -357,8 +449,21 @@ func (wp *WebPlugin) parseHTTPResponses(blob *core.Blob, conn *core.Connection) 
 	return responses, nil
 }
 
+func (wp *WebPlugin) parseHTTPResponseBytes(data []byte) *HTTPResponse {
+	conn := &core.Connection{}
+	response, err := wp.parseHTTPResponseReader(bufio.NewReader(bytes.NewReader(data)), conn)
+	if err != nil {
+		return nil
+	}
+	return response
+}
+
 // parseHTTPResponse parses a single HTTP response
 func (wp *WebPlugin) parseHTTPResponse(reader *bufio.Reader, conn *core.Connection) (*HTTPResponse, error) {
+	return wp.parseHTTPResponseReader(reader, conn)
+}
+
+func (wp *WebPlugin) parseHTTPResponseReader(reader *bufio.Reader, conn *core.Connection) (*HTTPResponse, error) {
     // Read status line
     line, _, err := reader.ReadLine()
     if err != nil {
@@ -384,10 +489,11 @@ func (wp *WebPlugin) parseHTTPResponse(reader *bufio.Reader, conn *core.Connecti
         Version:    version,
         StatusCode: statusCode,
         Status:     status,
+		StatusText: status,
         Headers:    make(map[string]string),
         Timestamp:  time.Now(),
-        SourceIP:   conn.ServerAddr.String(),
-        DestIP:     conn.ClientAddr.String(),
+        SourceIP:   ipString(conn.ServerAddr),
+        DestIP:     ipString(conn.ClientAddr),
         SourcePort: int(conn.ServerPort),
         DestPort:   int(conn.ClientPort),
     }
@@ -509,12 +615,61 @@ func (wp *WebPlugin) outputTransaction(transaction *HTTPTransaction) error {
 	}
 
 	// Create summary message
+	if transaction.Request == nil {
+		return nil
+	}
 	summary := fmt.Sprintf("HTTP %s %s", transaction.Request.Method, transaction.Request.URL)
 	if transaction.Response != nil {
 		summary += fmt.Sprintf(" -> %d %s", transaction.Response.StatusCode, transaction.Response.Status)
 	}
 
 	return wp.Output(summary, fields)
+}
+
+func ipString(ip interface{ String() string }) string {
+	if ip == nil {
+		return ""
+	}
+	return ip.String()
+}
+
+func (r *HTTPRequest) String() string {
+	if r == nil {
+		return ""
+	}
+	uri := r.URL
+	if uri == "" {
+		uri = r.URI
+	}
+	return fmt.Sprintf("%s %s %s", r.Method, uri, r.Version)
+}
+
+func (r *HTTPResponse) String() string {
+	if r == nil {
+		return ""
+	}
+	status := r.Status
+	if status == "" {
+		status = r.StatusText
+	}
+	return fmt.Sprintf("%s %d %s", r.Version, r.StatusCode, status)
+}
+
+func (t *HTTPTransaction) String() string {
+	if t == nil {
+		return ""
+	}
+	var parts []string
+	if t.ID != "" {
+		parts = append(parts, t.ID)
+	}
+	if t.Request != nil {
+		parts = append(parts, t.Request.String())
+	}
+	if t.Response != nil {
+		parts = append(parts, t.Response.String())
+	}
+	return strings.Join(parts, " ")
 }
 
 // Factory function for plugin registration
